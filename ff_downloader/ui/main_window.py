@@ -390,24 +390,11 @@ class MainWindow(QtWidgets.QMainWindow):
             "Cloudflare": ["1.1.1.1", "1.0.0.1"],
             "OpenDNS": ["208.67.222.222", "208.67.220.220"],
             "Quad9": ["9.9.9.9", "149.112.112.112"],
-            "Manual": [part.strip() for part in str(self.settings.value("dns_manual", "")).split(",") if part.strip()],
         }
         return presets.get(provider, [])
 
     def _dns_provider_selected(self, index: int) -> None:
-        providers = ["System", "Google", "Cloudflare", "OpenDNS", "Quad9", "Manual"]
-        provider = providers[index]
-        if provider == "Manual":
-            value, accepted = QtWidgets.QInputDialog.getText(self, "DNS settings", "DNS server addresses (comma separated)", text=str(self.settings.value("dns_manual", "")))
-            if not accepted:
-                self.dns_combo.setCurrentIndex(self.dns_combo.findData(str(self.settings.value("dns_provider", "System"))))
-                return
-            servers = [part.strip() for part in value.split(",") if part.strip()]
-            if not servers:
-                QtWidgets.QMessageBox.warning(self, "DNS settings", "Enter at least one DNS server address.")
-                self.dns_combo.setCurrentIndex(self.dns_combo.findData(str(self.settings.value("dns_provider", "System"))))
-                return
-            self.settings.setValue("dns_manual", value)
+        provider = self.dns_combo.itemData(index)
         self.settings.setValue("dns_provider", provider)
 
     def _button(
@@ -574,10 +561,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.dns_combo.setMinimumHeight(40)
         self.dns_combo.setCursor(QtCore.Qt.PointingHandCursor)
         self.dns_combo.setToolTip("Choose DNS servers used while preparing links")
-        for provider in ["System", "Google", "Cloudflare", "OpenDNS", "Quad9", "Manual"]:
+        providers = ["System", "Google", "Cloudflare", "OpenDNS", "Quad9"]
+        for provider in providers:
             self.dns_combo.addItem(f"DNS: {provider}", provider)
         current_dns = str(self.settings.value("dns_provider", "System"))
-        self.dns_combo.setCurrentIndex(max(0, self.dns_combo.findData(current_dns)))
+        if current_dns not in providers:
+            current_dns = "System"
+            self.settings.setValue("dns_provider", current_dns)
+        self.dns_combo.setCurrentIndex(self.dns_combo.findData(current_dns))
         self.dns_combo.activated.connect(self._dns_provider_selected)
         self.resolve_btn.setToolTip("Get fresh download links (Ctrl+Enter)")
         foot.addWidget(self.auto_check)
