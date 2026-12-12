@@ -383,6 +383,35 @@ class MainWindow(QtWidgets.QMainWindow):
     def palette(self) -> dict[str, str]:
         return self.PALETTES[self.theme]
 
+    def _dns_servers(self) -> list[str]:
+        provider = str(self.settings.value("dns_provider", "System"))
+        presets = {
+            "Google": ["8.8.8.8", "8.8.4.4"],
+            "Cloudflare": ["1.1.1.1", "1.0.0.1"],
+            "OpenDNS": ["208.67.222.222", "208.67.220.220"],
+            "Quad9": ["9.9.9.9", "149.112.112.112"],
+            "Manual": [part.strip() for part in str(self.settings.value("dns_manual", "")).split(",") if part.strip()],
+        }
+        return presets.get(provider, [])
+
+    def _choose_dns(self) -> None:
+        providers = ["System", "Google", "Cloudflare", "OpenDNS", "Quad9", "Manual"]
+        current = str(self.settings.value("dns_provider", "System"))
+        provider, accepted = QtWidgets.QInputDialog.getItem(self, "DNS settings", "DNS provider", providers, providers.index(current) if current in providers else 0, False)
+        if not accepted:
+            return
+        if provider == "Manual":
+            value, accepted = QtWidgets.QInputDialog.getText(self, "DNS settings", "DNS server addresses (comma separated)", text=str(self.settings.value("dns_manual", "")))
+            if not accepted:
+                return
+            servers = [part.strip() for part in value.split(",") if part.strip()]
+            if not servers:
+                QtWidgets.QMessageBox.warning(self, "DNS settings", "Enter at least one DNS server address.")
+                return
+            self.settings.setValue("dns_manual", value)
+        self.settings.setValue("dns_provider", provider)
+        self.dns_btn.setText(f"DNS: {provider}")
+
     def _button(
         self,
         text: str,
@@ -542,8 +571,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.auto_check.setChecked(self.settings.value("auto_prepare", True, type=bool))
         self.auto_check.setToolTip("Start preparing as soon as links are pasted")
         self.resolve_btn = self._button("Prepare", "refresh", compact=True)
+        self.dns_btn = QtWidgets.QPushButton("DNS: " + str(self.settings.value("dns_provider", "System")))
+        self.dns_btn.setObjectName("secondaryButton")
+        self.dns_btn.setToolTip("Choose DNS servers used while preparing links")
+        self.dns_btn.clicked.connect(self._choose_dns)
         self.resolve_btn.setToolTip("Get fresh download links (Ctrl+Enter)")
         foot.addWidget(self.auto_check)
+        foot.addWidget(self.dns_btn)
         foot.addStretch(1)
         foot.addWidget(self.resolve_btn)
         layout.addLayout(foot)
@@ -963,7 +997,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._dispose(self.resolve_worker)
         self._resolve_stopped = False
 
-        worker = ResolveWorker([entry.source for entry in targets], self)
+        worker = ResolveWorker([entry.source for entry in targets], self._dns_servers(), self)
         worker.log.connect(self._resolve_log)
         worker.install_started.connect(self._browser_install_started)
         worker.browser_progress.connect(self._browser_install_progress)

@@ -1,4 +1,5 @@
 PyQt5>=5.15.10
 requests>=2.31.0
 beautifulsoup4>=4.12.3
+dnspython>=2.6.1
 camoufox>=0.5.9,<0.6
