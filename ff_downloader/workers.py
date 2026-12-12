@@ -58,15 +58,16 @@ class ResolveWorker(_BrowserWorker):
     completed = QtCore.pyqtSignal(list, list)
     failed = QtCore.pyqtSignal(str)
 
-    def __init__(self, links: list[str], parent=None):
+    def __init__(self, links: list[str], dns_servers: list[str] | None = None, parent=None):
         super().__init__(parent)
         self.links = links
+        self.dns_servers = dns_servers or []
 
     def run(self) -> None:
         needs_browser = any(not FuckingFastResolver.is_direct_link(link) for link in self.links)
         if needs_browser and not browser_installed() and not self._install_browser():
             return
-        resolver = FuckingFastResolver(self.log.emit, self._stop)
+        resolver = FuckingFastResolver(self.log.emit, self._stop, self.dns_servers)
         try:
             batch = resolver.resolve_available(
                 self.links,

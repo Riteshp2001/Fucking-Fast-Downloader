@@ -97,10 +97,11 @@ class HeadlessBrowserResolver:
     visible browser window before the app requests a fresh direct URL.
     """
 
-    def __init__(self, log: LogFn | None = None, stop: threading.Event | None = None):
+    def __init__(self, log: LogFn | None = None, stop: threading.Event | None = None, dns_servers: list[str] | None = None):
         patch_camoufox_fast_download()
         self.log = log or (lambda _message: None)
         self._stop = stop or threading.Event()
+        self.dns_servers = dns_servers or []
         self._loop: asyncio.AbstractEventLoop | None = None
         self._loop_thread: threading.Thread | None = None
         self._loop_ready = threading.Event()
@@ -147,6 +148,20 @@ class HeadlessBrowserResolver:
             self._ensure_browser_installed()
             self.log("Opening a browser window to prepare the download…")
             os.makedirs(BROWSER_PROFILE_DIR, exist_ok=True)
+            firefox_user_prefs = {}
+            doh_providers = {
+                "8.8.8.8": "https://dns.google/dns-query",
+                "8.8.4.4": "https://dns.google/dns-query",
+                "1.1.1.1": "https://cloudflare-dns.com/dns-query",
+                "1.0.0.1": "https://cloudflare-dns.com/dns-query",
+                "208.67.222.222": "https://doh.opendns.com/dns-query",
+                "208.67.220.220": "https://doh.opendns.com/dns-query",
+                "9.9.9.9": "https://dns.quad9.net/dns-query",
+                "149.112.112.112": "https://dns.quad9.net/dns-query",
+            }
+            doh_uri = next((doh_providers[server] for server in self.dns_servers if server in doh_providers), None)
+            if doh_uri:
+                firefox_user_prefs.update({"network.trr.mode": 3, "network.trr.uri": doh_uri})
             self._camoufox = AsyncCamoufox(
                 headless=HEADLESS_BROWSER,
                 persistent_context=True,
@@ -154,6 +169,7 @@ class HeadlessBrowserResolver:
                 disable_coop=True,
                 humanize=True,
                 window=(1280, 720),
+                firefox_user_prefs=firefox_user_prefs,
             )
             try:
                 self._browser = await self._camoufox.__aenter__()

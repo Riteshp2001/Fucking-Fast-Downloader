@@ -78,6 +78,8 @@ def build_bundle(root: Path, work_root: Path) -> Path:
         "apify_fingerprint_datapoints",
         "--collect-all",
         "language_tags",
+        "--collect-all",
+        "dns",
         "--copy-metadata",
         "camoufox",
         "--add-data",

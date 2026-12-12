@@ -383,6 +383,20 @@ class MainWindow(QtWidgets.QMainWindow):
     def palette(self) -> dict[str, str]:
         return self.PALETTES[self.theme]
 
+    def _dns_servers(self) -> list[str]:
+        provider = str(self.settings.value("dns_provider", "System"))
+        presets = {
+            "Google": ["8.8.8.8", "8.8.4.4"],
+            "Cloudflare": ["1.1.1.1", "1.0.0.1"],
+            "OpenDNS": ["208.67.222.222", "208.67.220.220"],
+            "Quad9": ["9.9.9.9", "149.112.112.112"],
+        }
+        return presets.get(provider, [])
+
+    def _dns_provider_selected(self, index: int) -> None:
+        provider = self.dns_combo.itemData(index)
+        self.settings.setValue("dns_provider", provider)
+
     def _button(
         self,
         text: str,
@@ -542,9 +556,24 @@ class MainWindow(QtWidgets.QMainWindow):
         self.auto_check.setChecked(self.settings.value("auto_prepare", True, type=bool))
         self.auto_check.setToolTip("Start preparing as soon as links are pasted")
         self.resolve_btn = self._button("Prepare", "refresh", compact=True)
+        self.dns_combo = QtWidgets.QComboBox()
+        self.dns_combo.setObjectName("dnsCombo")
+        self.dns_combo.setMinimumHeight(40)
+        self.dns_combo.setCursor(QtCore.Qt.PointingHandCursor)
+        self.dns_combo.setToolTip("Choose DNS servers used while preparing links")
+        providers = ["System", "Google", "Cloudflare", "OpenDNS", "Quad9"]
+        for provider in providers:
+            self.dns_combo.addItem(f"DNS: {provider}", provider)
+        current_dns = str(self.settings.value("dns_provider", "System"))
+        if current_dns not in providers:
+            current_dns = "System"
+            self.settings.setValue("dns_provider", current_dns)
+        self.dns_combo.setCurrentIndex(self.dns_combo.findData(current_dns))
+        self.dns_combo.activated.connect(self._dns_provider_selected)
         self.resolve_btn.setToolTip("Get fresh download links (Ctrl+Enter)")
         foot.addWidget(self.auto_check)
         foot.addStretch(1)
+        foot.addWidget(self.dns_combo)
         foot.addWidget(self.resolve_btn)
         layout.addLayout(foot)
         return card
@@ -774,6 +803,10 @@ class MainWindow(QtWidgets.QMainWindow):
             QPushButton:hover {{ background: {p['surface_hover']}; border-color: {p['border_hover']}; }}
             QPushButton:pressed {{ padding-top: 1px; }}
             QPushButton:disabled {{ color: {p['subtle']}; border-color: {p['border']}; }}
+            QComboBox#dnsCombo {{ background: {p['surface_alt']}; color: {p['text']}; border: 1px solid {p['border']}; border-radius: 10px; padding: 0 12px; font-weight: 650; }}
+            QComboBox#dnsCombo:hover {{ background: {p['surface_hover']}; border-color: {p['border_hover']}; }}
+            QComboBox#dnsCombo::drop-down {{ border: none; width: 22px; }}
+            QComboBox#dnsCombo QAbstractItemView {{ background: {p['surface']}; color: {p['text']}; border: 1px solid {p['border']}; selection-background-color: {p['surface_hover']}; padding: 4px; outline: none; }}
             QPushButton[primary="true"] {{ background: {p['accent']}; color: {p['accent_text']}; border-color: {p['accent']}; padding: 0 20px; }}
             QPushButton[primary="true"]:hover {{ background: {p['accent_hover']}; border-color: {p['accent_hover']}; }}
             QPushButton[primary="true"]:disabled {{ background: {p['surface_alt']}; color: {p['subtle']}; border-color: {p['border']}; }}
@@ -963,7 +996,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._dispose(self.resolve_worker)
         self._resolve_stopped = False
 
-        worker = ResolveWorker([entry.source for entry in targets], self)
+        worker = ResolveWorker([entry.source for entry in targets], self._dns_servers(), self)
         worker.log.connect(self._resolve_log)
         worker.install_started.connect(self._browser_install_started)
         worker.browser_progress.connect(self._browser_install_progress)

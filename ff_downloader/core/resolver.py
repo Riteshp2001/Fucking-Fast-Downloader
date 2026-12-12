@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import socket
 import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -17,6 +18,46 @@ from ff_downloader.core.errors import ResolutionError
 
 LogFn = Callable[[str], None]
 SOURCE_PAGE_HOSTS = {"fitgirl-repacks.site", "www.fitgirl-repacks.site"}
+_dns_lock = threading.Lock()
+_dns_local = threading.local()
+_getaddrinfo = socket.getaddrinfo
+
+
+def _configured_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    servers = getattr(_dns_local, "servers", None)
+    if servers and isinstance(host, str):
+        try:
+            import dns.resolver
+
+            resolver = dns.resolver.Resolver(configure=False)
+            resolver.nameservers = servers
+            addresses = []
+            for record_type in ("A", "AAAA"):
+                try:
+                    answers = resolver.resolve(host, record_type, lifetime=5)
+                except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
+                    continue
+                addresses.extend(str(answer) for answer in answers)
+            if addresses:
+                results = []
+                for address in addresses:
+                    address_family = socket.AF_INET6 if ":" in address else socket.AF_INET
+                    results.extend(
+                        _getaddrinfo(
+                            address,
+                            port,
+                            address_family if family == socket.AF_UNSPEC else family,
+                            type,
+                            proto,
+                            flags,
+                        )
+                    )
+                _dns_local.resolved = (host, addresses)
+                return results
+        except Exception as exc:
+            raise socket.gaierror(f"Could not resolve {host} with the selected DNS servers") from exc
+        raise socket.gaierror(f"No address records found for {host}")
+    return _getaddrinfo(host, port, family, type, proto, flags)
 
 
 @dataclass(frozen=True)
@@ -37,10 +78,11 @@ class FuckingFastResolver:
     """Resolve public FuckingFast share URLs through the site's HTMX flow,
     using a headless Chrome session to pass Cloudflare / Turnstile."""
 
-    def __init__(self, log: LogFn | None = None, stop: threading.Event | None = None):
+    def __init__(self, log: LogFn | None = None, stop: threading.Event | None = None, dns_servers: list[str] | None = None):
         self.log = log or (lambda _message: None)
         self._stop = stop or threading.Event()
-        self._browser = HeadlessBrowserResolver(self.log, self._stop)
+        self.dns_servers = dns_servers or []
+        self._browser = HeadlessBrowserResolver(self.log, self._stop, self.dns_servers)
 
     def cancel(self) -> None:
         self._stop.set()
@@ -75,7 +117,19 @@ class FuckingFastResolver:
     def extract_fitgirl_links(self, url: str) -> list[str]:
         self.log("Scanning page for FuckingFast links…")
         try:
-            response = requests.get(url, headers={"user-agent": "Mozilla/5.0"}, timeout=DEFAULT_TIMEOUT)
+            with _dns_lock:
+                socket.getaddrinfo = _configured_getaddrinfo
+                _dns_local.servers = self.dns_servers
+                _dns_local.resolved = None
+                try:
+                    response = requests.get(url, headers={"user-agent": "Mozilla/5.0"}, timeout=DEFAULT_TIMEOUT)
+                    resolved = _dns_local.resolved
+                finally:
+                    _dns_local.servers = None
+                    _dns_local.resolved = None
+                    socket.getaddrinfo = _getaddrinfo
+            if resolved:
+                self.log(f"Resolved {resolved[0]} via selected DNS to {', '.join(resolved[1])}.")
             response.raise_for_status()
         except RequestException as exc:
             raise ResolutionError(f"Could not read source page: {exc}") from exc
